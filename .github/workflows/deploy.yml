@@ -1,0 +1,112 @@
+name: CI-CD-URLShortener
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+env:
+  REGISTRY: docker.io
+  IMAGE_NAMESPACE: ${{ secrets.DOCKERHUB_USERNAME }}
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+
+      - name: Go test
+        run: go test ./...
+        working-directory: go-service
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install Node dependencies
+        run: npm ci
+        working-directory: node-service
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+        working-directory: python-service
+
+      - name: SonarQube scan
+        uses: SonarSource/sonarqube-scan-action@v4.2.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      - name: SonarQube quality gate
+        uses: SonarSource/sonarqube-quality-gate-action@v1.1.0
+        timeout-minutes: 5
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Build and push Go image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./go-service
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/urlshortener-go:${{ github.sha }},${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/urlshortener-go:latest
+
+      - name: Build and push Python image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./python-service
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/urlshortener-python:${{ github.sha }},${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/urlshortener-python:latest
+
+      - name: Build and push Node image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./node-service
+          push: true
+          tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/urlshortener-node:${{ github.sha }},${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/urlshortener-node:latest
+
+  deploy:
+    runs-on: ubuntu-latest
+    needs: test-and-build
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up kubectl
+        uses: azure/setup-kubectl@v4
+
+      - name: Configure kubeconfig
+        run: |
+          mkdir -p ~/.kube
+          echo "${{ secrets.KUBE_CONFIG_DATA }}" | base64 -d > ~/.kube/config
+
+      - name: Deploy Kubernetes manifests
+        run: |
+          sed -i "s|YOUR_DOCKERHUB_USERNAME|${{ secrets.DOCKERHUB_USERNAME }}|g" k8s/*.yaml
+          kubectl apply -k k8s
+          kubectl rollout status deployment/go-service -n urlshortener --timeout=180s
+          kubectl rollout status deployment/python-service -n urlshortener --timeout=180s
+          kubectl rollout status deployment/node-service -n urlshortener --timeout=180s
