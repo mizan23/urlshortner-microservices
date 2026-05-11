@@ -43,7 +43,7 @@ jobs:
         working-directory: go-service
 
       - name: Run Go tests
-        run: go test ./...
+        run: go test -mod=mod ./...
         working-directory: go-service
 
       - name: Install Python dependencies
