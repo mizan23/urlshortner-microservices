@@ -36,6 +36,12 @@ jobs:
         with:
           node-version: "20"
 
+      - name: Prepare Go modules
+        run: |
+          go mod tidy
+          go mod download
+        working-directory: go-service
+
       - name: Run Go tests
         run: go test ./...
         working-directory: go-service
