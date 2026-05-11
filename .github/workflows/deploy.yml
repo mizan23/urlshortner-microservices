@@ -55,7 +55,7 @@ jobs:
         working-directory: python-service
 
       - name: Install Node.js dependencies
-        run: npm ci
+        run: npm install
         working-directory: node-service
 
       - name: Run Node.js tests (if present)
